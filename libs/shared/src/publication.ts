@@ -119,6 +119,11 @@ export interface PublishRequest {
 }
 
 /** `POST /api/publications/:id/reports`. */
+export interface CopyRequest {
+  /** The publication revision the visitor was looking at; a newer one is a 409. Absent copies whatever is current. */
+  expectedRevision?: number;
+}
+
 export interface ReportRequest {
   reason: ReportReason;
   body?: string;

@@ -5,6 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import type { ShaderRecord } from '@shadergrove/shared/model';
 import {
   DEFAULT_PUBLICATION_SORT,
+  type CopyRequest,
   type ExploreCapabilities,
   type OwnerPublication,
   type PublicationDetail,
@@ -80,10 +81,12 @@ export class PublicationApi {
     return `/api/publications/${id}/export`;
   }
 
-  async copy(id: string): Promise<ShaderRecord> {
+  /** A copy of `expectedRevision` exactly: a publication updated since is a 409. */
+  async copy(id: string, expectedRevision: number): Promise<ShaderRecord> {
+    const request: CopyRequest = { expectedRevision };
     const response = await apiRequest(
       firstValueFrom(
-        this.http.post<{ shader: ShaderRecord }>(this.url(`/publications/${id}/copy`), {}),
+        this.http.post<{ shader: ShaderRecord }>(this.url(`/publications/${id}/copy`), request),
       ),
     );
     return response.shader;

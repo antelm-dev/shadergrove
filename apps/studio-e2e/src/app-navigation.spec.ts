@@ -1,6 +1,7 @@
-// The top bar's Editor / Explore / Plugins links, end to end in the browser:
-// they stay on screen over every page, lead back to where each part was left
-// (the open draft, the Explore search, the Plugins tab), keep the hidden editor
+// The top bar's Editor / Plugins links, end to end in the browser, with public
+// shaders reached from the library's Community scope: the links stay on screen
+// over every page, lead back to where each part was left (the open draft, the
+// Community search, the Plugins tab), keep the hidden editor
 // out of the pointer's and the keyboard's way, survive a slow page chunk, and
 // never appear in zen or in the output window.
 //
@@ -13,6 +14,7 @@
 import type { Page, Route } from '@playwright/test';
 
 import { expect, test } from './fixtures';
+import { publishedShader } from './publication-fixtures';
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -64,7 +66,7 @@ async function mockExplore(page: Page): Promise<void> {
           ...summary(found),
           attribution: '',
           derivedFrom: null,
-          shader: { id: found.id, name: found.title },
+          shader: publishedShader(found.id, found.title),
         },
       });
     }
@@ -75,14 +77,14 @@ async function mockExplore(page: Page): Promise<void> {
   });
 }
 
-async function openEditor(page: Page, width = 1280): Promise<void> {
+async function openEditor(page: Page, width = 1280, browserOpen = false): Promise<void> {
   await page.setViewportSize({ width, height: 700 });
-  await page.addInitScript(() => {
+  await page.addInitScript((browserOpen) => {
     localStorage.setItem(
       'shader-studio.preferences',
-      JSON.stringify({ paused: true, browserOpen: false, guiVisible: false, editorOpen: true }),
+      JSON.stringify({ paused: true, browserOpen, guiVisible: false, editorOpen: true }),
     );
-  });
+  }, browserOpen);
   await page.goto('/');
   await expect(page.locator('app-editor-shell .monaco-editor')).toBeVisible();
 }
@@ -129,11 +131,11 @@ async function expectNavOverPage(page: Page, host: string): Promise<void> {
   }
 }
 
-test('the links keep the draft and bring back the Explore search and the Plugins tab', async ({
+test('Community opens a public shader over the editor, and the links keep the draft', async ({
   page,
 }) => {
   await mockExplore(page);
-  await openEditor(page);
+  await openEditor(page, 1280, true);
   await makeDraft(page, 'nav draft');
   await expectCurrent(page, 'editor');
 
@@ -142,62 +144,47 @@ test('the links keep the draft and bring back the Explore search and the Plugins
   await tab(page, 'editor').click();
   expect(await page.evaluate(() => history.length)).toBe(before);
 
-  // Explore: search, a second page, scroll; a publication; Plugins; then back by the link.
-  await tab(page, 'explore').click();
-  await expect(page).toHaveURL('/explore');
-  await expectCurrent(page, 'explore');
-  await expectNavOverPage(page, 'app-explore-page');
-  const search = page.getByRole('searchbox', { name: 'Search titles, descriptions and authors' });
-  await search.fill('nebula');
-  await search.press('Enter');
-  await expect(page).toHaveURL('/explore?q=nebula');
-  await page.getByRole('button', { name: 'Load more' }).click();
-  await expect(page.locator('app-explore-page .card')).toHaveCount(24);
-  const scrolled = await page.locator('app-explore-page').evaluate((host) => {
-    host.scrollTop = 200;
-    return host.scrollTop;
-  });
-  expect(scrolled).toBeGreaterThan(0);
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
-  await tab(page, 'explore').click();
-  await expect(page).toHaveURL('/explore?q=nebula');
-
-  await page.locator('app-explore-page a[href="/explore/nebula-02"]').click();
+  // The library's Community scope: search, then open one, read-only, over the editor.
+  await page.getByTestId('library-community').click();
+  const community = page.locator('app-community-list');
+  await expect(community.locator('a.row')).toHaveCount(PAGE_SIZE);
+  await community.getByRole('searchbox').fill('Nebula 02');
+  await expect(community.locator('a.row')).toHaveCount(1);
+  await community.getByRole('link', { name: /Nebula 02/ }).click();
+  await expect(page).toHaveURL('/explore/nebula-02');
   await expect(page.getByRole('heading', { level: 1, name: 'Nebula 02' })).toBeVisible();
-  await expectCurrent(page, 'explore');
+  await expectCurrent(page, 'editor');
   await expectNavOverPage(page, 'app-publication-page');
+  const publication = page.locator('app-publication-page');
+  await expect(publication.locator('app-publication-preview canvas')).toBeVisible();
+  await expect(publication.locator('.monaco-editor')).toBeVisible();
+  await expect(publication.locator('.view-lines')).toContainText('u_speed');
+  await expect(publication.getByText('Speed', { exact: true })).toBeVisible();
+  await expect(publication.getByRole('button', { name: 'Create a copy to edit' })).toBeVisible();
 
   await tab(page, 'plugins').click();
   await expect(page).toHaveURL('/plugins');
   await expectCurrent(page, 'plugins');
-  await expectNavOverPage(page, 'app-plugins-page');
   await page.getByTestId('plugins-tab-installed').click();
   await expect(page).toHaveURL('/plugins?tab=installed');
 
-  await tab(page, 'explore').click();
-  await expect(page).toHaveURL('/explore?q=nebula');
-  await expect(page.locator('app-explore-page .card')).toHaveCount(24);
-  await expect(search).toHaveValue('nebula');
-  await expect
-    .poll(() => page.locator('app-explore-page').evaluate((h) => h.scrollTop))
-    .toBe(scrolled);
-
-  await tab(page, 'plugins').click();
-  await expect(page).toHaveURL('/plugins?tab=installed');
-  await expect(page.getByTestId('plugins-tab-installed')).toHaveAttribute('aria-selected', 'true');
-
+  // Back to the editor: the draft, and the Community search, as they were left.
   await tab(page, 'editor').click();
   await expectCurrent(page, 'editor');
   await expect(page).toHaveURL(/\/shaders\/[^/]+$/);
   await expectDraft(page, 'nav draft');
   await expect(page.locator('mat-sidenav-container.body')).not.toHaveAttribute('inert');
+  await expect(community.getByRole('searchbox')).toHaveValue('Nebula 02');
+
+  await tab(page, 'plugins').click();
+  await expect(page.getByTestId('plugins-tab-installed')).toHaveAttribute('aria-selected', 'true');
 });
 
 test('at 390px the links stay usable, and the keyboard never reaches the hidden editor', async ({
   page,
 }) => {
   await openEditor(page, 390);
-  // Explore is off on this server: no way in is offered.
+  // Public shaders live in the library now: there is no Explore link at all.
   await expect(tab(page, 'explore')).toHaveCount(0);
   await expect(tab(page, 'editor')).toHaveAccessibleName('Editor');
   await expect(tab(page, 'plugins')).toHaveAccessibleName('Plugins');

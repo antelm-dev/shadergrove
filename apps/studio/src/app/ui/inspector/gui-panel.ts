@@ -17,7 +17,7 @@ import type { Controller } from 'lil-gui';
 import { Preferences } from '../../prefs/preferences';
 import { ShaderStore } from '../../workspace/shader-store';
 import { RendererHandle } from '../../rendering/renderer-handle';
-import type { ShaderControl } from '@shadergrove/shared/model';
+import type { ParamValue, ShaderControl } from '@shadergrove/shared/model';
 import { CONFIG_DOC } from '@shadergrove/shared/diagnostic';
 import { EditorNavigation } from '../../editor/editor-navigation';
 import { TranslatePipe } from '../../i18n/translate.pipe';
@@ -187,45 +187,9 @@ export class GuiPanel {
     this.gui = gui;
 
     this.proxy = { ...this.store.params() };
-
-    const folders = new Map<string, GUI>();
-    const folderFor = (name: string): GUI => {
-      let folder = folders.get(name);
-      if (!folder) {
-        folder = gui.addFolder(name);
-        folders.set(name, folder);
-      }
-      return folder;
-    };
-
-    for (const control of controls) {
-      const parent = folderFor(control.folder ?? DEFAULT_FOLDER);
-      const controller = this.addController(parent, control);
-
-      controller.name(control.label ?? control.key).onChange((value: unknown) => {
-        this.store.setParam(control.key, value as string | number | boolean);
-      });
-    }
+    addControls(gui, this.proxy, controls, (key, value) => this.store.setParam(key, value));
 
     this.addSystemFolder(gui);
-  }
-
-  /** The one place a control type is turned into a lil-gui widget. */
-  private addController(parent: GUI, control: ShaderControl): Controller {
-    switch (control.type) {
-      case 'color':
-        return parent.addColor(this.proxy, control.key);
-      case 'select':
-        return parent.add(this.proxy, control.key, control.options);
-      case 'number':
-        return parent.add(this.proxy, control.key, control.min, control.max, control.step);
-      case 'boolean':
-        return parent.add(this.proxy, control.key);
-      default:
-        // Unreachable while ShaderControl stays a closed union, but a schema
-        // arriving from disk is only as trustworthy as the validator.
-        throw new Error(`Unsupported control type: ${JSON.stringify(control)}`);
-    }
   }
 
   private addSystemFolder(gui: GUI): void {
@@ -300,5 +264,55 @@ export class GuiPanel {
     if (!saved) {
       this.store.notice.set({ text: 'Nothing to capture yet', error: true });
     }
+  }
+}
+
+/**
+ * The shader's controls as lil-gui widgets, grouped in their folders, bound to
+ * `proxy` (which lil-gui mutates) and reporting every change through `onChange`.
+ * Shared with the public shader page, whose controls only drive its preview.
+ */
+export function addControls(
+  gui: GUI,
+  proxy: Record<string, unknown>,
+  controls: readonly ShaderControl[],
+  onChange: (key: string, value: ParamValue) => void,
+): void {
+  const folders = new Map<string, GUI>();
+  const folderFor = (name: string): GUI => {
+    let folder = folders.get(name);
+    if (!folder) {
+      folder = gui.addFolder(name);
+      folders.set(name, folder);
+    }
+    return folder;
+  };
+
+  for (const control of controls) {
+    addControl(folderFor(control.folder ?? DEFAULT_FOLDER), proxy, control)
+      .name(control.label ?? control.key)
+      .onChange((value: unknown) => onChange(control.key, value as ParamValue));
+  }
+}
+
+/** The one place a control type is turned into a lil-gui widget. */
+function addControl(
+  parent: GUI,
+  proxy: Record<string, unknown>,
+  control: ShaderControl,
+): Controller {
+  switch (control.type) {
+    case 'color':
+      return parent.addColor(proxy, control.key);
+    case 'select':
+      return parent.add(proxy, control.key, control.options);
+    case 'number':
+      return parent.add(proxy, control.key, control.min, control.max, control.step);
+    case 'boolean':
+      return parent.add(proxy, control.key);
+    default:
+      // Unreachable while ShaderControl stays a closed union, but a schema
+      // arriving from disk is only as trustworthy as the validator.
+      throw new Error(`Unsupported control type: ${JSON.stringify(control)}`);
   }
 }

@@ -28,16 +28,16 @@
     },
     {
       "id": "dev.shadergrove.language-en",
-      "version": "1.0.15",
+      "version": "1.0.16",
       "name": "English",
       "description": "Shadergrove's interface in English.",
       "publisher": "Shadergrove",
       "license": "Apache-2.0",
       "protocolVersion": 3,
       "appVersionRange": ">=1.5.0 <3.0.0",
-      "file": "dev.shadergrove.language-en-1.0.15.sgplugin.json",
-      "bytes": 71433,
-      "sha256": "c2d1c746419e6b8b51d716e8ddb8bfdf47a06297567d9ff8141656c6fa382d4c",
+      "file": "dev.shadergrove.language-en-1.0.16.sgplugin.json",
+      "bytes": 71960,
+      "sha256": "11ec1d288150b4943b72b425f269c30afa131c66af494a0c459b2d089035a8f4",
       "contributions": [
         {
           "kind": "language",
@@ -48,16 +48,16 @@
     },
     {
       "id": "dev.shadergrove.language-fr",
-      "version": "1.0.15",
+      "version": "1.0.16",
       "name": "French",
       "description": "Shadergrove's interface in French (Français).",
       "publisher": "Shadergrove",
       "license": "Apache-2.0",
       "protocolVersion": 3,
       "appVersionRange": ">=1.5.0 <3.0.0",
-      "file": "dev.shadergrove.language-fr-1.0.15.sgplugin.json",
-      "bytes": 78652,
-      "sha256": "98612a694a018215b2b5d07cb898fe2d1930b8d8d4436e03d458f927a6d35f10",
+      "file": "dev.shadergrove.language-fr-1.0.16.sgplugin.json",
+      "bytes": 79241,
+      "sha256": "6d2ca472f2242d6b1dd7e6f5405321464fefd4e552b896a72801ee7c09b6276b",
       "contributions": [
         {
           "kind": "language",

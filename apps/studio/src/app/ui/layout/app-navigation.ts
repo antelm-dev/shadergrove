@@ -5,8 +5,6 @@ import { NavigationEnd, Router, RouterLink, type UrlTree } from '@angular/router
 import { filter, map } from 'rxjs';
 
 import { TranslatePipe } from '../../i18n/translate.pipe';
-import { ExploreAccess } from '../../publications/explore-access';
-import { ExploreBrowseState, addressOf } from '../../publications/explore-browse-state';
 import { ShaderStore } from '../../workspace/shader-store';
 
 /** What a URL puts on screen: the editor, or one of the pages laid over it. */
@@ -21,7 +19,7 @@ export function sectionOf(url: string): AppSection {
 }
 
 /**
- * The top bar's Editor / Explore / Plugins links, derived from the route.
+ * The top bar's Editor / Plugins links, derived from the route.
  *
  * Read-only over the router: it never navigates, so it cannot fight
  * `RoutingCoordinator`. A section changes only once a navigation has finished,
@@ -31,7 +29,6 @@ export function sectionOf(url: string): AppSection {
 export class AppNavigation {
   private readonly router = inject(Router);
   private readonly store = inject(ShaderStore);
-  private readonly browse = inject(ExploreBrowseState);
 
   private readonly arrivals = this.router.events.pipe(
     filter((event) => event instanceof NavigationEnd),
@@ -58,13 +55,6 @@ export class AppNavigation {
     return this.router.parseUrl(id ? `/shaders/${encodeURIComponent(id)}` : '/');
   });
 
-  /** The search last browsed; on the listing itself, where it is (a click there is a no-op). */
-  readonly exploreLink = computed<UrlTree>(() =>
-    /^\/explore(?:[?#]|$)/.test(this.url())
-      ? this.router.parseUrl(this.url())
-      : this.router.createUrlTree(['/explore'], { queryParams: addressOf(this.browse.returnTo()) }),
-  );
-
   readonly pluginsLink = computed<UrlTree>(() =>
     this.section() === 'plugins'
       ? this.router.parseUrl(this.url())
@@ -74,8 +64,9 @@ export class AppNavigation {
 
 /**
  * The links themselves, in the toolbar: routed links drawn as tabs rather than
- * an ARIA tablist, since each leads to a page with its own address. Explore is
- * offered only where the server says it exists, which is never on the desktop.
+ * an ARIA tablist, since each leads to a page with its own address. Public
+ * shaders are the library's Community scope, part of the editor: a public
+ * shader's page keeps the Editor tab current.
  */
 @Component({
   selector: 'app-navigation',
@@ -85,21 +76,13 @@ export class AppNavigation {
       <a
         data-testid="open-editor"
         [routerLink]="nav.editorLink()"
-        [attr.aria-current]="nav.section() === 'editor' ? 'page' : null"
+        [attr.aria-current]="
+          nav.section() === 'editor' || nav.section() === 'explore' ? 'page' : null
+        "
       >
         <mat-icon aria-hidden="true">code</mat-icon>
         <span class="label">{{ 'toolbar.editor' | translate }}</span>
       </a>
-      @if (explore().publicExplore) {
-        <a
-          data-testid="open-explore"
-          [routerLink]="nav.exploreLink()"
-          [attr.aria-current]="nav.section() === 'explore' ? 'page' : null"
-        >
-          <mat-icon aria-hidden="true">explore</mat-icon>
-          <span class="label">{{ 'explore.title' | translate }}</span>
-        </a>
-      }
       <a
         data-testid="open-plugins"
         [routerLink]="nav.pluginsLink()"
@@ -172,5 +155,4 @@ export class AppNavigation {
 })
 export class AppNavigationLinks {
   protected readonly nav = inject(AppNavigation);
-  protected readonly explore = inject(ExploreAccess).capabilities;
 }

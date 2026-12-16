@@ -127,13 +127,14 @@ and description are the shader's own name and description at that revision.
 
 | Route                                | Body            | Returns                                                                   |
 | ------------------------------------ | --------------- | ------------------------------------------------------------------------- |
-| `POST /api/publications/:id/copy`    | —               | 201 `{ shader: ShaderRecord }` — a new private shader, never an overwrite |
+| `POST /api/publications/:id/copy`    | `CopyRequest`   | 201 `{ shader: ShaderRecord }` — a new private shader, never an overwrite |
 | `POST /api/publications/:id/reports` | `ReportRequest` | 201 `{ report: { id } }`                                                  |
 
 A copy goes through the same payload validation as any import, takes the author
 label as its `author`, and records its origin (`PublicationOrigin`), which
 `GET /api/shaders/:id/publication` returns and a later publication carries as
-`derivedFrom`. A second open report by the same account on the same publication
+`derivedFrom`. With `expectedRevision`, a publication updated since that
+revision is `409 conflict` and nothing is copied. A second open report by the same account on the same publication
 is `409 conflict`; after it is resolved the account may report again.
 
 Per account and hour: 30 publishes, 60 copies, 10 reports, then `429`.

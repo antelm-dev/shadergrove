@@ -382,6 +382,22 @@ describe('publishing', () => {
       origin: { publicationId: id, authorLabel: 'Alice A.', license: 'CC-BY-4.0' },
     });
   });
+
+  it('copies only the revision the visitor read', async () => {
+    const { shader, id } = await publish(alice, 'Moving');
+    const copy = (body: unknown) => send(bob, 'POST', `/api/publications/${id}/copy`, body);
+    expect(await status(copy({ expectedRevision: 1 }))).toBe(201);
+
+    await send(alice, 'PUT', `/api/shaders/${shader.id}`, { name: 'Moved' });
+    const republished = terms({ ...shader, revision: shader.revision + 1 });
+    await send(alice, 'PUT', `/api/shaders/${shader.id}/publication`, republished);
+
+    const stale = await copy({ expectedRevision: 1 });
+    expect(stale.status).toBe(409);
+    expect((await json<{ error: { code: string } }>(stale)).error.code).toBe('conflict');
+    expect(await status(copy({ expectedRevision: 'one' }))).toBe(400);
+    expect(await status(copy({ expectedRevision: 2 }))).toBe(201);
+  });
 });
 
 // --- cross-site requests ----------------------------------------------------

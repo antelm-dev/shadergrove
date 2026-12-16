@@ -1,5 +1,6 @@
 import { Component, computed, effect, inject, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
+import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -11,6 +12,7 @@ import { DesktopAccount } from '../../desktop/desktop-account';
 import { DesktopPlatform } from '../../desktop/desktop-platform';
 import { DesktopSync } from '../../desktop/desktop-sync';
 import { Preferences } from '../../prefs/preferences';
+import { CommunityList } from '../../publications/community-list';
 import { ExploreAccess } from '../../publications/explore-access';
 import { ShaderStore } from '../../workspace/shader-store';
 import { ThumbnailAssets } from '../../assets/thumbnail-assets';
@@ -35,7 +37,15 @@ const PREVIEW_SETTLE_MS = 2000;
  */
 @Component({
   selector: 'app-shader-browser',
-  imports: [MatButtonModule, MatIconModule, MatMenuModule, MatTooltipModule, TranslatePipe],
+  imports: [
+    CommunityList,
+    MatButtonModule,
+    MatButtonToggleModule,
+    MatIconModule,
+    MatMenuModule,
+    MatTooltipModule,
+    TranslatePipe,
+  ],
   template: `
     <header class="browser-header">
       <h2 class="browser-title">
@@ -47,6 +57,7 @@ const PREVIEW_SETTLE_MS = 2000;
       @if (sync.progress(); as progress) {
         <span class="sync-progress" role="status">{{ 'sync.progress' | translate: progress }}</span>
       }
+      @if (!showCommunity()) {
       <button
         matIconButton
         type="button"
@@ -65,8 +76,27 @@ const PREVIEW_SETTLE_MS = 2000;
       >
         <mat-icon>add</mat-icon>
       </button>
+      }
     </header>
 
+    @if (community()) {
+      <mat-button-toggle-group
+        class="scope"
+        hideSingleSelectionIndicator
+        [attr.aria-label]="'browser.scope' | translate"
+        [value]="scope()"
+        (change)="scope.set($event.value)"
+      >
+        <mat-button-toggle value="mine">{{ 'browser.mine' | translate }}</mat-button-toggle>
+        <mat-button-toggle value="community" data-testid="library-community">
+          {{ 'browser.community' | translate }}
+        </mat-button-toggle>
+      </mat-button-toggle-group>
+    }
+
+    @if (showCommunity()) {
+      <app-community-list />
+    } @else {
     <label class="search">
       <mat-icon aria-hidden="true">search</mat-icon>
       <input
@@ -135,6 +165,7 @@ const PREVIEW_SETTLE_MS = 2000;
           </li>
         }
       </ul>
+    }
     }
 
     <mat-menu #rowMenu="matMenu">
@@ -213,6 +244,16 @@ const PREVIEW_SETTLE_MS = 2000;
       align-items: center;
       gap: 2px;
       padding: 6px 6px 6px 14px;
+    }
+
+    .scope {
+      flex: 0 0 auto;
+      margin: 0 10px 8px;
+      --mat-button-toggle-height: 28px;
+    }
+
+    .scope mat-button-toggle {
+      flex: 1;
     }
 
     .browser-title {
@@ -500,6 +541,13 @@ export class ShaderBrowser {
     const status = this.account.state().status;
     return status === 'signed-in' || status === 'reauth-required';
   });
+
+  /** Public shaders are offered only where the server has them, which is never the desktop. */
+  protected readonly community = computed(() => this.access.capabilities().publicExplore);
+  protected readonly scope = signal<'mine' | 'community'>('mine');
+  protected readonly showCommunity = computed(
+    () => this.community() && this.scope() === 'community',
+  );
 
   protected readonly query = signal('');
   protected readonly grid = computed(() => this.preferences.value().browserView === 'grid');

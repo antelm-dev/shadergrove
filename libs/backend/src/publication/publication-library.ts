@@ -255,10 +255,20 @@ export class PublicationLibrary {
    * shader — never over an existing one — and records where it came from, so
    * the credit follows the copy into anything published from it later.
    */
-  async copy(userId: string, id: string): Promise<ShaderRecord> {
+  async copy(userId: string, id: string, input: Input = {}): Promise<ShaderRecord> {
+    const expected =
+      input['expectedRevision'] === undefined
+        ? null
+        : integer(input['expectedRevision'], 'expectedRevision', 1);
     const { row, payload } = await this.repo.publicationTransaction(async (_tx, store) => {
       await store.lockPublication(id);
       const visible = await this.visible(store, id);
+      if (expected !== null && visible.revision !== expected) {
+        throw new StorageError(
+          'conflict',
+          `Publication "${id}" has changed since revision ${expected}; nothing was copied`,
+        );
+      }
       return { row: visible, payload: await payloadOf(store, visible) };
     });
     // Through the same validation as any import: a snapshot is trusted no more than a bundle.
