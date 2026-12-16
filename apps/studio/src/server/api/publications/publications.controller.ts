@@ -256,17 +256,19 @@ export class PublicationsController {
 
   @ApiOperation({
     summary: 'Copy a public shader into your library',
-    description: 'Always a new private shader; the source and its license are recorded on it.',
+    description:
+      'Body: `{ expectedRevision? }`. Always a new private shader; the source and its license are recorded on it. A publication changed since `expectedRevision` is a 409.',
   })
-  @ApiErrors(404, 429)
+  @ApiErrors(400, 404, 409, 429)
   @Post('publications/:id/copy')
   async copy(
     @Param('id') id: string,
+    @Body() body: JsonBody,
     @Res() response: Response,
     @CurrentUser() principal: Principal,
   ): Promise<void> {
     this.throttle('copy', principal);
-    const shader = await this.publications.copy(principal.userId, id);
+    const shader = await this.publications.copy(principal.userId, id, body ?? {});
     response.status(201).json({ shader });
   }
 

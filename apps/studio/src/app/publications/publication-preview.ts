@@ -3,12 +3,14 @@ import {
   DestroyRef,
   ElementRef,
   afterNextRender,
+  effect,
   inject,
   input,
   signal,
   viewChild,
 } from '@angular/core';
 
+import type { ShaderParams } from '@shadergrove/shared/model';
 import { composePass } from '@shadergrove/shared/pass-source';
 import { resolvePassOrder } from '@shadergrove/shared/project';
 import type { PublicationDetail } from '@shadergrove/shared/publication';
@@ -65,6 +67,8 @@ import { PublicationApi } from './publication-api';
 })
 export class PublicationPreview {
   readonly publication = input.required<PublicationDetail>();
+  /** The controls' values; absent, the published defaults. */
+  readonly params = input<ShaderParams | null>(null);
 
   private readonly api = inject(PublicationApi);
   private readonly contexts = inject(GlContextRegistry);
@@ -75,9 +79,14 @@ export class PublicationPreview {
 
   private destroyed = false;
   private release: (() => void) | null = null;
+  private engine: ShaderEngine | null = null;
 
   constructor() {
     afterNextRender(() => void this.boot());
+    effect(() => {
+      const params = this.params();
+      if (params) this.engine?.setParams(params);
+    });
     inject(DestroyRef).onDestroy(() => {
       this.destroyed = true;
       this.release?.();
@@ -96,6 +105,7 @@ export class PublicationPreview {
 
     const observer = new ResizeObserver(() => engine.resize());
     this.release = () => {
+      this.engine = null;
       observer.disconnect();
       // Disposes the context with it, which is what takes it out of the registry.
       engine.dispose();
@@ -140,7 +150,7 @@ export class PublicationPreview {
     const diagnostics = engine.setPasses({
       vertex: project.vertex,
       controls,
-      params: defaultParams(controls),
+      params: this.params() ?? defaultParams(controls),
       render,
       passes,
       textures,
@@ -148,6 +158,7 @@ export class PublicationPreview {
     if (failed || diagnostics.some((entry) => entry.severity === 'error')) {
       this.problem.set(this.i18n.t('explore.previewFailed'));
     }
+    this.engine = engine;
     observer.observe(canvas);
   }
 }

@@ -5,7 +5,8 @@ import {
   withInterceptors,
 } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Component, input, provideZonelessChangeDetection, signal } from '@angular/core';
+import { Component, provideZonelessChangeDetection, signal } from '@angular/core';
+import { By } from '@angular/platform-browser';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject, firstValueFrom } from 'rxjs';
@@ -16,12 +17,21 @@ import { authInterceptor } from '../auth/auth.interceptor';
 import { AuthPrompt } from '../auth/auth-prompt';
 import { AuthService, type AuthStatus } from '../auth/auth.service';
 import { DesktopPlatform } from '../desktop/desktop-platform';
+import { CodeEditor } from '../editor/code-editor';
+import { EditorSettings } from '../editor/editor-settings';
 import { I18n } from '../i18n/i18n';
 import { ShaderStore } from '../workspace/shader-store';
 import { ExploreAccess } from './explore-access';
 import { ExplorePage } from './explore-page';
+import { PublicationControls } from './publication-controls';
 import { PublicationPage } from './publication-page';
 import { PublicationPreview } from './publication-preview';
+import {
+  CodeEditorStub,
+  ControlsStub,
+  PreviewStub,
+  publishedShader,
+} from './testing/publication-fixtures';
 
 /** Translations are their own keys here, so assertions name the message rather than its wording. */
 const i18n = { t: (key: string) => key, locale: signal('en') };
@@ -38,17 +48,13 @@ const summary = (id: string, title: string): PublicationSummary => ({
   hasThumbnail: true,
 });
 
-const detail = (id: string, title: string): PublicationDetail => ({
+const detail = (id: string, title: string, revision = 1): PublicationDetail => ({
   ...summary(id, title),
+  revision,
   attribution: '',
   derivedFrom: null,
-  shader: { id } as PublicationDetail['shader'],
+  shader: publishedShader(id, title),
 });
-
-@Component({ selector: 'app-publication-preview', template: 'running' })
-class PreviewStub {
-  readonly publication = input.required<PublicationDetail>();
-}
 
 @Component({ template: '' })
 class Blank {}
@@ -76,12 +82,13 @@ function configure(extra: unknown[] = []): HttpTestingController {
       { provide: AuthService, useValue: { ...auth, refresh: async () => undefined } },
       { provide: DesktopPlatform, useValue: desktop },
       { provide: ShaderStore, useValue: store },
+      { provide: EditorSettings, useValue: { effective: signal(null) } },
       ...(extra as never[]),
     ],
   });
   TestBed.overrideComponent(PublicationPage, {
-    remove: { imports: [PublicationPreview] },
-    add: { imports: [PreviewStub] },
+    remove: { imports: [PublicationPreview, CodeEditor, PublicationControls] },
+    add: { imports: [PreviewStub, CodeEditorStub, ControlsStub] },
   });
   return TestBed.inject(HttpTestingController);
 }
@@ -236,22 +243,42 @@ describe('PublicationPage', () => {
     verified.set(isVerified);
   };
 
-  it('shows the snapshot and renders nothing live until asked, then stops on request', async () => {
+  it('runs the render right away beside its controls and its sources, read-only', async () => {
     const { fixture } = await mount();
     const root = fixture.nativeElement as HTMLElement;
     expect(root.querySelector('h1')?.textContent).toBe('Aurora');
-    expect(root.querySelector('app-publication-preview')).toBeNull();
-    expect(root.querySelector('img')?.getAttribute('src')).toBe(
-      '/api/publications/a1/thumbnail?v=1',
-    );
+    const preview = fixture.debugElement.query(By.directive(PreviewStub));
+    expect(preview.componentInstance.publication().id).toBe('a1');
+    expect(preview.componentInstance.params()).toEqual({ speed: 1 });
 
-    click(fixture, 'explore.runPreview');
+    // The controls move the preview, and nothing is saved anywhere.
+    const controls = fixture.debugElement.query(By.directive(ControlsStub)).componentInstance;
+    expect(controls.controls().map((control: { key: string }) => control.key)).toEqual(['speed']);
+    controls.params.set({ speed: 3 });
     await settle(fixture);
-    expect(root.querySelector('app-publication-preview')).not.toBeNull();
+    expect(preview.componentInstance.params()).toEqual({ speed: 3 });
+
+    const editor = () => fixture.debugElement.query(By.directive(CodeEditorStub)).componentInstance;
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>('.doc-tab')];
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
+      'Image',
+      'Common',
+      'Vertex',
+      'Config',
+    ]);
+    expect(editor().readOnly()).toBe(true);
+    expect(editor().doc().value).toContain('gl_FragColor');
+    tabs[3].click();
+    await settle(fixture);
+    expect(tabs[3].getAttribute('aria-pressed')).toBe('true');
+    expect(JSON.parse(editor().doc().value)).toEqual(publishedShader('a1').controls);
 
     click(fixture, 'explore.stopPreview');
     await settle(fixture);
     expect(root.querySelector('app-publication-preview')).toBeNull();
+    expect(root.querySelector('img')?.getAttribute('src')).toBe(
+      '/api/publications/a1/thumbnail?v=1',
+    );
   });
 
   it('treats a hidden or unknown publication as simply not there', async () => {
@@ -285,13 +312,36 @@ describe('PublicationPage', () => {
     const { http, fixture, navigate } = await mount();
     signIn();
     click(fixture, 'explore.copy');
-    http
-      .expectOne({ method: 'POST', url: '/api/publications/a1/copy' })
-      .flush({ shader: { id: 'aurora-2', name: 'Aurora' } });
+    const request = http.expectOne({ method: 'POST', url: '/api/publications/a1/copy' });
+    expect(request.request.body).toEqual({ expectedRevision: 1 });
+    request.flush({ shader: { id: 'aurora-2', name: 'Aurora' } });
     await settle(fixture);
 
     expect(store.refreshList).toHaveBeenCalledOnce();
     expect(navigate).toHaveBeenCalledWith('/shaders/aurora-2');
+  });
+
+  it('copies nothing when the publication changed on screen, and shows the new revision', async () => {
+    const { http, fixture, navigate } = await mount();
+    signIn();
+    click(fixture, 'explore.copy');
+    http
+      .expectOne('/api/publications/a1/copy')
+      .flush({ error: { code: 'conflict', message: 'x' } }, { status: 409, statusText: 'x' });
+    await settle(fixture);
+    http.expectOne('/api/publications/a1').flush({ publication: detail('a1', 'Aurora II', 2) });
+    await settle(fixture);
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(store.refreshList).not.toHaveBeenCalled();
+    expect((fixture.nativeElement as HTMLElement).querySelector('h1')?.textContent).toBe(
+      'Aurora II',
+    );
+    expect(text(fixture)).toContain('explore.copyStale');
+
+    click(fixture, 'explore.copy');
+    const again = http.expectOne('/api/publications/a1/copy');
+    expect(again.request.body).toEqual({ expectedRevision: 2 });
   });
 
   it('keeps the page and asks for the session back when it expired mid-visit', async () => {
@@ -332,9 +382,9 @@ describe('PublicationPage', () => {
     expect(text(fixture)).toContain('explore.alreadyReported');
   });
 
-  it('stops the preview when the page moves on to another publication', async () => {
+  it('starts the next publication afresh when the page moves on to it', async () => {
     const { http, fixture, params } = await mount();
-    click(fixture, 'explore.runPreview');
+    click(fixture, 'explore.stopPreview');
     await settle(fixture);
 
     params.next(convertToParamMap({ publicationId: 'b2' }));
@@ -342,7 +392,8 @@ describe('PublicationPage', () => {
     await settle(fixture);
     const root = fixture.nativeElement as HTMLElement;
     expect(root.querySelector('h1')?.textContent).toBe('Bloom');
-    expect(root.querySelector('app-publication-preview')).toBeNull();
+    const preview = fixture.debugElement.query(By.directive(PreviewStub));
+    expect(preview.componentInstance.publication().id).toBe('b2');
   });
 });
 

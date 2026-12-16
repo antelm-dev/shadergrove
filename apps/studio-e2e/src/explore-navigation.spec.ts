@@ -3,7 +3,7 @@
 
 // Explore browsing, end to end in the browser: the search and its order live in
 // the address, and opening a publication and coming back (browser Back or the
-// page's own Explore link) puts back the same cards, cursor, search, order and
+// page's own Back link) puts back the same cards, cursor, search, order and
 // scroll position.
 //
 // Explore is switched off on this suite's shared server, so the public
@@ -15,6 +15,7 @@
 import type { Page, Route } from '@playwright/test';
 
 import { expect, test } from './fixtures';
+import { publishedShader } from './publication-fixtures';
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -105,7 +106,7 @@ async function mockExplore(
               ...summary(found),
               attribution: '',
               derivedFrom: null,
-              shader: { id: found.id, name: found.title },
+              shader: publishedShader(found.id, found.title),
             },
           })
         : json(route, { error: { code: 'not_found', message: 'No such shader' } }, 404);
@@ -124,11 +125,17 @@ async function openEditor(page: Page): Promise<void> {
   await page.addInitScript(() => {
     localStorage.setItem(
       'shader-studio.preferences',
-      JSON.stringify({ paused: true, browserOpen: false, guiVisible: false, editorOpen: true }),
+      JSON.stringify({ paused: true, browserOpen: true, guiVisible: false, editorOpen: true }),
     );
   });
   await page.goto('/');
   await expect(page.locator('app-editor-shell .monaco-editor')).toBeVisible();
+}
+
+/** The full listing, the way in from the app: the library's Community scope, then its whole page. */
+async function openListing(page: Page): Promise<void> {
+  await page.getByTestId('library-community').click();
+  await page.getByRole('link', { name: 'Browse all public shaders' }).click();
 }
 
 /** Leaves unsaved work in the open shader, to be found there after all the browsing. */
@@ -186,14 +193,14 @@ const cardOnScreen = (page: Page) =>
     return distances.indexOf(Math.min(...distances));
   });
 
-test('Back and the Explore link both return to the same search, pages and scroll position', async ({
+test('Back and the page’s own Back link both return to the same search, pages and scroll position', async ({
   page,
 }) => {
   const listings = await mockExplore(page);
   await openEditor(page);
   await makeDraft(page, 'explore draft');
 
-  await page.getByRole('link', { name: 'Explore', exact: true }).click();
+  await openListing(page);
   await expect(page).toHaveURL('/explore');
   await expect(cards(page)).toHaveCount(PAGE_SIZE);
 
@@ -221,10 +228,7 @@ test('Back and the Explore link both return to the same search, pages and scroll
   // The page's own link takes the same way back.
   await cards(page).nth(opened).click();
   await expect(page.getByRole('heading', { level: 1, name: `Aurora ${number}` })).toBeVisible();
-  await page
-    .locator('app-publication-page .page-bar')
-    .getByRole('link', { name: 'Explore' })
-    .click();
+  await page.locator('app-publication-page .page-bar').getByRole('link', { name: 'Back' }).click();
   await expect(page).toHaveURL('/explore?q=aurora');
   await expect(cards(page)).toHaveCount(PER_NAME);
   await expect.poll(() => scrollOf(page)).toBe(scrolled);
@@ -240,7 +244,7 @@ test('walking back and forward between two searches never mixes their pages', as
   const listings = await mockExplore(page);
   await page.goto('/');
   await expect(page.locator('mat-toolbar.toolbar')).toBeVisible();
-  await page.getByRole('link', { name: 'Explore', exact: true }).click();
+  await openListing(page);
 
   await submitSearch(page, 'aurora');
   await page.getByRole('button', { name: 'Load more' }).click();
@@ -261,7 +265,7 @@ test('walking back and forward between two searches never mixes their pages', as
   // Bloom's second page was never loaded, and was not conjured from Aurora's.
   await expect(page.getByRole('button', { name: 'Load more' })).toBeVisible();
 
-  expect(listings.map(({ search }) => search)).toEqual([null, 'aurora', 'aurora', 'bloom']);
+  expect(listings.map(({ search }) => search)).toEqual([null, null, 'aurora', 'aurora', 'bloom']);
 });
 
 test('a direct search link and a reload ask the search endpoint for that search', async ({
@@ -292,7 +296,7 @@ test('a slow answer for an earlier search never lands on the one shown now', asy
   await mockExplore(page, { slow: { aurora: 1500 } });
   await page.goto('/');
   await expect(page.locator('mat-toolbar.toolbar')).toBeVisible();
-  await page.getByRole('link', { name: 'Explore', exact: true }).click();
+  await openListing(page);
   await expect(cards(page)).toHaveCount(PAGE_SIZE);
 
   await submitSearch(page, 'aurora');
@@ -338,17 +342,14 @@ test('a publication that is gone still leads back to the search', async ({ page 
   const listings = await mockExplore(page, { gone: ['bloom-03'] });
   await page.goto('/');
   await expect(page.locator('mat-toolbar.toolbar')).toBeVisible();
-  await page.getByRole('link', { name: 'Explore', exact: true }).click();
+  await openListing(page);
   await submitSearch(page, 'bloom');
   await expect(cards(page)).toHaveCount(PAGE_SIZE);
   const requests = listings.length;
 
   await page.locator('app-explore-page a[href="/explore/bloom-03"]').click();
   await expect(page.getByText('This shader is not public.')).toBeVisible();
-  await page
-    .locator('app-publication-page .page-bar')
-    .getByRole('link', { name: 'Explore' })
-    .click();
+  await page.locator('app-publication-page .page-bar').getByRole('link', { name: 'Back' }).click();
   await expect(page).toHaveURL('/explore?q=bloom');
   await expect(cards(page)).toHaveCount(PAGE_SIZE);
   expect(listings).toHaveLength(requests);
@@ -358,10 +359,7 @@ test('a publication opened directly has no search to return to', async ({ page }
   await mockExplore(page);
   await page.goto('/explore/bloom-01');
   await expect(page.getByRole('heading', { level: 1, name: 'Bloom 01' })).toBeVisible();
-  await page
-    .locator('app-publication-page .page-bar')
-    .getByRole('link', { name: 'Explore' })
-    .click();
+  await page.locator('app-publication-page .page-bar').getByRole('link', { name: 'Back' }).click();
   await expect(page).toHaveURL('/explore');
   await expect(search(page)).toHaveValue('');
 });
@@ -372,7 +370,7 @@ test('switching the order after page two starts over, and every way back keeps e
   const listings = await mockExplore(page);
   await openEditor(page);
   await makeDraft(page, 'sort draft');
-  await page.getByRole('link', { name: 'Explore', exact: true }).click();
+  await openListing(page);
   await submitSearch(page, 'aurora');
   await expect(page).toHaveURL('/explore?q=aurora');
   await expect(sortBox(page)).toHaveValue('updated');
@@ -392,7 +390,7 @@ test('switching the order after page two starts over, and every way back keeps e
   const publishedScroll = await scrollExplore(page);
   const requests = listings.length;
 
-  // Back and the Explore link from a publication both return to the published listing.
+  // Browser Back and the page’s Back link both return to the published listing.
   const opened = await cardOnScreen(page);
   const title = (await titles(page))[opened];
   await cards(page).nth(opened).click();
@@ -405,22 +403,15 @@ test('switching the order after page two starts over, and every way back keeps e
 
   await cards(page).nth(opened).click();
   await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
-  await page
-    .locator('app-publication-page .page-bar')
-    .getByRole('link', { name: 'Explore' })
-    .click();
+  await page.locator('app-publication-page .page-bar').getByRole('link', { name: 'Back' }).click();
   await expect(page).toHaveURL('/explore?q=aurora&sort=published');
   await expect(cards(page)).toHaveCount(PER_NAME);
   await expect(sortBox(page)).toHaveValue('published');
   await expect.poll(() => scrollOf(page)).toBe(publishedScroll);
   expect((await titles(page))[0]).toBe('Aurora 20');
 
-  // Back through the history to the updated order of the same search, unmixed.
-  await page.goBack();
-  await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
-  await page.goBack();
-  await expect(page).toHaveURL('/explore?q=aurora&sort=published');
-  await expect(cards(page)).toHaveCount(PER_NAME);
+  // The Back link went back rather than adding an entry: one more step is the
+  // updated order of the same search, unmixed.
   await page.goBack();
   await expect(page).toHaveURL('/explore?q=aurora');
   await expect(sortBox(page)).toHaveValue('updated');

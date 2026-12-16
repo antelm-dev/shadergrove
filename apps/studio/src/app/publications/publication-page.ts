@@ -1,4 +1,4 @@
-import { DOCUMENT } from '@angular/common';
+import { DOCUMENT, Location } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
@@ -8,34 +8,50 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
+import { CONFIG_DOC, VERTEX_DOC } from '@shadergrove/shared/diagnostic';
+import type { ShaderParams } from '@shadergrove/shared/model';
+import { displayPasses } from '@shadergrove/shared/project';
+
 import {
   PUBLICATION_LIMITS,
   REPORT_REASONS,
   type PublicationDetail,
   type ReportReason,
 } from '@shadergrove/shared/publication';
+import { defaultParams } from '@shadergrove/shared/validate';
 import { ApiError } from '../api/shader-api';
 import { AuthPrompt } from '../auth/auth-prompt';
 import { AuthService } from '../auth/auth.service';
+import { CodeEditor, type EditorDoc } from '../editor/code-editor';
+import { EditorSettings } from '../editor/editor-settings';
 import { I18n } from '../i18n/i18n';
 import type { TranslationKey } from '../i18n/keys';
 import { TranslatePipe } from '../i18n/translate.pipe';
+import { controlsToText } from '../workspace/controls-text';
 import { ShaderStore } from '../workspace/shader-store';
 import { ExploreBrowseState, addressOf } from './explore-browse-state';
 import { PAGE_STYLES, serverState } from './page';
 import { PublicationApi } from './publication-api';
+import { PublicationControls } from './publication-controls';
 import { PublicationPreview } from './publication-preview';
 
 type State = 'loading' | 'ready' | 'missing' | 'error';
+
+/** A source tab: what the code view shows, under the name the editor gives it. */
+interface SourceDoc extends EditorDoc {
+  name: string;
+}
 
 /**
  * `/explore/:publicationId`: one public shader, at a URL that stays the same
  * for as long as it is published. Readable by anyone; copying and reporting
  * ask for a verified account only when they are actually used.
  *
- * Looking at a shader here does not open it: the library and the editor stay
- * exactly as they were. "Copy to my library" is the one way across, and it
- * produces a new private shader rather than touching an existing one.
+ * Laid out like the editor — the render, its controls and every source — but
+ * read-only, and over the editor rather than in it: the open shader, its draft
+ * and the library stay exactly as they were. The controls move the preview
+ * and nothing else. "Create a copy to edit" is the one way across: a new
+ * private shader of the revision on screen, never an update published since.
  */
 @Component({
   selector: 'app-publication-page',
@@ -45,15 +61,17 @@ type State = 'loading' | 'ready' | 'missing' | 'error';
     MatIconModule,
     MatInputModule,
     MatProgressBarModule,
+    CodeEditor,
+    PublicationControls,
     PublicationPreview,
     RouterLink,
     TranslatePipe,
   ],
   template: `
     <header class="page-bar">
-      <a matButton routerLink="/explore" [queryParams]="back()">
+      <a matButton [href]="listing()" (click)="goBack($event)">
         <mat-icon>arrow_back</mat-icon>
-        {{ 'explore.title' | translate }}
+        {{ 'explore.back' | translate }}
       </a>
     </header>
 
@@ -79,56 +97,16 @@ type State = 'loading' | 'ready' | 'missing' | 'error';
         @case ('ready') {
           @let item = publication()!;
           <article>
-            <div class="frame">
-              @if (running()) {
-                <app-publication-preview class="fill" [publication]="item" />
-              } @else if (item.hasThumbnail) {
-                <img class="fill" alt="" [src]="api.thumbnailUrl(item)" />
-              }
-              <button
-                matButton="filled"
-                type="button"
-                class="run"
-                [attr.aria-pressed]="running()"
-                (click)="running.set(!running())"
-              >
-                <mat-icon>{{ running() ? 'stop' : 'play_arrow' }}</mat-icon>
-                {{ (running() ? 'explore.stopPreview' : 'explore.runPreview') | translate }}
-              </button>
-            </div>
-
             <h1>{{ item.title }}</h1>
             <p class="byline">
               {{ 'explore.by' | translate: { author: item.authorLabel } }} ·
               {{ 'explore.license' | translate: { license: item.license } }} ·
               {{ 'explore.updated' | translate: { date: updated() } }}
             </p>
-            @if (item.description) {
-              <p>{{ item.description }}</p>
-            }
-            @if (item.attribution) {
-              <p class="credits">
-                {{ 'explore.credits' | translate: { text: item.attribution } }}
-              </p>
-            }
-            @if (item.derivedFrom; as source) {
-              <p class="credits">
-                <a [routerLink]="['/explore', source.publicationId]">{{
-                  'explore.basedOn'
-                    | translate
-                      : {
-                          title: source.title,
-                          author: source.authorLabel,
-                          license: source.license,
-                        }
-                }}</a>
-                {{ source.attribution }}
-              </p>
-            }
 
             <div class="actions">
               <button matButton="filled" type="button" [disabled]="busy()" (click)="copy()">
-                <mat-icon>content_copy</mat-icon>
+                <mat-icon>edit</mat-icon>
                 {{ 'explore.copy' | translate }}
               </button>
               <button matButton type="button" (click)="copyLink()">
@@ -173,6 +151,90 @@ type State = 'loading' | 'ready' | 'missing' | 'error';
             @if (message(); as text) {
               <p class="message" role="status">{{ text }}</p>
             }
+
+            <div class="workbench">
+              <div class="stage">
+                <div class="frame">
+                  @if (running()) {
+                    <app-publication-preview
+                      class="fill"
+                      [publication]="item"
+                      [params]="params()"
+                    />
+                  } @else if (item.hasThumbnail) {
+                    <img class="fill" alt="" [src]="api.thumbnailUrl(item)" />
+                  }
+                  <button
+                    matButton="filled"
+                    type="button"
+                    class="run"
+                    [attr.aria-pressed]="running()"
+                    (click)="running.set(!running())"
+                  >
+                    <mat-icon>{{ running() ? 'stop' : 'play_arrow' }}</mat-icon>
+                    {{ (running() ? 'explore.stopPreview' : 'explore.runPreview') | translate }}
+                  </button>
+                </div>
+                @if (item.shader.controls.length) {
+                  <section class="panel" aria-labelledby="publication-controls">
+                    <h2 id="publication-controls">{{ 'explore.controls' | translate }}</h2>
+                    <app-publication-controls
+                      [controls]="item.shader.controls"
+                      [(params)]="params"
+                    />
+                  </section>
+                }
+              </div>
+
+              <section class="panel source" aria-labelledby="publication-code">
+                <h2 id="publication-code">{{ 'explore.code' | translate }}</h2>
+                @let shown = activeDoc();
+                <div class="doc-tabs" role="group" [attr.aria-label]="'explore.code' | translate">
+                  @for (doc of docs(); track doc.id) {
+                    <button
+                      type="button"
+                      class="doc-tab"
+                      [attr.aria-pressed]="doc.id === shown?.id"
+                      (click)="activeDocId.set(doc.id)"
+                    >
+                      {{ doc.name }}
+                    </button>
+                  }
+                </div>
+                @if (shown) {
+                  <app-code-editor
+                    class="code"
+                    [doc]="shown"
+                    [liveIds]="docIds()"
+                    [readOnly]="true"
+                    [appearance]="editorSettings.effective()"
+                  />
+                }
+              </section>
+            </div>
+
+            @if (item.description) {
+              <p>{{ item.description }}</p>
+            }
+            @if (item.attribution) {
+              <p class="credits">
+                {{ 'explore.credits' | translate: { text: item.attribution } }}
+              </p>
+            }
+            @if (item.derivedFrom; as source) {
+              <p class="credits">
+                <a [routerLink]="['/explore', source.publicationId]">{{
+                  'explore.basedOn'
+                    | translate
+                      : {
+                          title: source.title,
+                          author: source.authorLabel,
+                          license: source.license,
+                        }
+                }}</a>
+                {{ source.attribution }}
+              </p>
+            }
           </article>
         }
       }
@@ -181,10 +243,78 @@ type State = 'loading' | 'ready' | 'missing' | 'error';
   styles: [
     PAGE_STYLES,
     `
+      .workbench {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 16px;
+        margin: 20px 0;
+      }
+
+      @media (max-width: 900px) {
+        .workbench {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+
+      .stage {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        min-width: 0;
+      }
+
+      .panel h2 {
+        margin: 0 0 8px;
+        font: var(--mat-sys-title-small);
+      }
+
+      .source {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+
+      .doc-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-bottom: 8px;
+      }
+
+      .doc-tab {
+        padding: 4px 10px;
+        border: 0;
+        border-radius: var(--mat-sys-corner-small);
+        background: transparent;
+        color: var(--mat-sys-on-surface-variant);
+        font: var(--mat-sys-label-large);
+        cursor: pointer;
+
+        &:hover {
+          background: color-mix(in srgb, var(--mat-sys-on-surface) 8%, transparent);
+        }
+
+        &:focus-visible {
+          outline: 2px solid var(--mat-sys-primary);
+          outline-offset: -2px;
+        }
+
+        &[aria-pressed='true'] {
+          background: var(--mat-sys-secondary-container);
+          color: var(--mat-sys-on-secondary-container);
+        }
+      }
+
+      .code {
+        height: min(70vh, 640px);
+        border-radius: var(--mat-sys-corner-medium);
+        overflow: hidden;
+      }
+
       /* Bounded on purpose: the preview never renders larger than this frame. */
       .frame {
         position: relative;
-        width: min(100%, 960px);
+        width: 100%;
         aspect-ratio: 16 / 9;
         overflow: hidden;
         border-radius: var(--mat-sys-corner-medium);
@@ -206,7 +336,7 @@ type State = 'loading' | 'ready' | 'missing' | 'error';
       }
 
       article h1 {
-        margin: 20px 0 4px;
+        margin: 0 0 4px;
         font: var(--mat-sys-headline-small);
       }
 
@@ -229,7 +359,6 @@ type State = 'loading' | 'ready' | 'missing' | 'error';
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
-        margin-top: 20px;
       }
 
       .hint {
@@ -263,6 +392,8 @@ export class PublicationPage {
   private readonly prompt = inject(AuthPrompt);
   private readonly store = inject(ShaderStore);
   private readonly router = inject(Router);
+  private readonly location = inject(Location);
+  protected readonly editorSettings = inject(EditorSettings);
   private readonly i18n = inject(I18n);
   private readonly document = inject(DOCUMENT);
   private readonly rendered = serverState<PublicationDetail>('publication');
@@ -279,7 +410,10 @@ export class PublicationPage {
 
   protected readonly state = signal<State>('loading');
   protected readonly publication = signal<PublicationDetail | null>(null);
-  protected readonly running = signal(false);
+  protected readonly running = signal(true);
+  /** What the controls are set to; the preview follows, nothing else does. */
+  protected readonly params = signal<ShaderParams>({});
+  protected readonly activeDocId = signal<string | null>(null);
   protected readonly reporting = signal(false);
   protected readonly busy = signal(false);
   protected readonly message = signal<string | null>(null);
@@ -287,8 +421,42 @@ export class PublicationPage {
     new Date(this.publication()?.updatedAt ?? 0).toLocaleDateString(this.i18n.locale()),
   );
 
+  /** Every source, in the editor's tab order: passes, files, vertex, config. */
+  protected readonly docs = computed<readonly SourceDoc[]>(() => {
+    const publication = this.publication();
+    if (!publication) return [];
+    const { project, controls } = publication.shader;
+    // A new revision is a new history, even where a text happens to be unchanged.
+    const scope = `${publication.id}@${publication.revision}`;
+    const glsl = (id: string, name: string, value: string): SourceDoc => ({
+      id,
+      name,
+      language: 'glsl',
+      value,
+      scope,
+    });
+    return [
+      ...displayPasses(project).map((pass) => glsl(pass.id, pass.name, pass.source)),
+      ...project.files.map((file) => glsl(file.id, file.name, file.source)),
+      glsl(VERTEX_DOC, 'Vertex', project.vertex),
+      { id: CONFIG_DOC, name: 'Config', language: 'json', value: controlsToText(controls), scope },
+    ];
+  });
+  protected readonly docIds = computed(() => this.docs().map((doc) => doc.id));
+  protected readonly activeDoc = computed(() => {
+    const docs = this.docs();
+    return docs.find((doc) => doc.id === this.activeDocId()) ?? docs[0] ?? null;
+  });
+
   /** The search and order this visit came from; opened directly there is none, and the link is plain `/explore`. */
-  protected readonly back = computed(() => addressOf(this.browse.returnTo()));
+  protected readonly listing = computed(() =>
+    this.router.serializeUrl(
+      this.router.createUrlTree(['/explore'], { queryParams: addressOf(this.browse.returnTo()) }),
+    ),
+  );
+
+  /** Arrived from inside the app — the library's Community list, a "based on" link — rather than opened directly. */
+  private readonly arrivedInApp = this.router.navigated;
 
   private id = '';
 
@@ -312,8 +480,6 @@ export class PublicationPage {
 
   protected async load(): Promise<void> {
     const id = this.id;
-    // Whatever was running belonged to the previous shader.
-    this.running.set(false);
     this.reporting.set(false);
     this.message.set(null);
     this.state.set('loading');
@@ -329,13 +495,34 @@ export class PublicationPage {
 
   private show(publication: PublicationDetail): void {
     this.publication.set(publication);
+    this.params.set(defaultParams(publication.shader.controls));
+    this.activeDocId.set(null);
+    this.running.set(true);
     this.state.set('ready');
   }
 
+  /** Back where the visitor came from, or to the listing when the page was opened directly. */
+  protected goBack(event: MouseEvent): void {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    if (this.arrivedInApp) this.location.back();
+    else void this.router.navigateByUrl(this.listing());
+  }
+
   protected async copy(): Promise<void> {
-    if (!this.signedIn()) return;
+    const revision = this.publication()?.revision;
+    if (revision === undefined || !this.signedIn()) return;
     await this.act(async () => {
-      const shader = await this.api.copy(this.id);
+      let shader;
+      try {
+        shader = await this.api.copy(this.id, revision);
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 409)) throw error;
+        // Updated while on screen: show what would be copied now, and let them decide.
+        await this.load();
+        this.message.set(this.i18n.t('explore.copyStale'));
+        return;
+      }
       await this.store.refreshList();
       this.store.notice.set({
         text: this.i18n.t('explore.copied', { name: shader.name }),

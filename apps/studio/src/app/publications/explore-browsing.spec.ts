@@ -23,10 +23,20 @@ import { authInterceptor } from '../auth/auth.interceptor';
 import { AuthService } from '../auth/auth.service';
 import { DesktopPlatform } from '../desktop/desktop-platform';
 import { I18n } from '../i18n/i18n';
+import { CodeEditor } from '../editor/code-editor';
+import { EditorSettings } from '../editor/editor-settings';
 import { ShaderStore } from '../workspace/shader-store';
 import { ExploreBrowseState, SNAPSHOT_TTL_MS } from './explore-browse-state';
 import { ExplorePage } from './explore-page';
+import { PublicationControls } from './publication-controls';
 import { PublicationPage } from './publication-page';
+import { PublicationPreview } from './publication-preview';
+import {
+  CodeEditorStub,
+  ControlsStub,
+  PreviewStub,
+  publishedShader,
+} from './testing/publication-fixtures';
 
 const summary = (id: string, title = id): PublicationSummary => ({
   id,
@@ -78,7 +88,12 @@ function configure({ platform = 'browser' }: Setup = {}) {
       },
       { provide: DesktopPlatform, useValue: { available: false } },
       { provide: ShaderStore, useValue: { refreshList: vi.fn(), notice: signal(null) } },
+      { provide: EditorSettings, useValue: { effective: signal(null) } },
     ],
+  });
+  TestBed.overrideComponent(PublicationPage, {
+    remove: { imports: [PublicationPreview, CodeEditor, PublicationControls] },
+    add: { imports: [PreviewStub, CodeEditorStub, ControlsStub] },
   });
   return TestBed.inject(HttpTestingController);
 }
@@ -604,7 +619,7 @@ describe('Explore order', () => {
     const detail = (http: HttpTestingController, id: string) =>
       http
         .expectOne(`/api/publications/${id}`)
-        .flush({ publication: { ...summary(id), shader: {} } });
+        .flush({ publication: { ...summary(id), shader: publishedShader(id) } });
     const { http, harness, location } = await visit('/explore?q=bloom&sort=published');
     nextRequest(http).flush(page(['p1', 'p2'], 'cp2'));
     await settle(harness.fixture);
@@ -655,7 +670,9 @@ describe('Explore link on a publication', () => {
     nextRequest(http).flush(page(['b1']));
     await settle(harness.fixture);
     await harness.navigateByUrl('/explore/b1');
-    http.expectOne('/api/publications/b1').flush({ publication: { ...summary('b1'), shader: {} } });
+    http
+      .expectOne('/api/publications/b1')
+      .flush({ publication: { ...summary('b1'), shader: publishedShader('b1') } });
     await settle(harness.fixture);
     expect(href(harness)).toBe('/explore?q=bloom');
   });
@@ -663,7 +680,9 @@ describe('Explore link on a publication', () => {
   it('is plain Explore for a visitor who arrived on the publication directly', async () => {
     const { http, harness } = await start();
     await harness.navigateByUrl('/explore/b1');
-    http.expectOne('/api/publications/b1').flush({ publication: { ...summary('b1'), shader: {} } });
+    http
+      .expectOne('/api/publications/b1')
+      .flush({ publication: { ...summary('b1'), shader: publishedShader('b1') } });
     await settle(harness.fixture);
     expect(href(harness)).toBe('/explore');
   });
